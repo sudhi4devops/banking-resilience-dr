@@ -1,0 +1,131 @@
+# Progressive delivery for payments-api with Argo Rollouts: traffic shifts 5% → 25% → 50% → 100%,
+# and Prometheus analysis runs at every step. Any breach of the SLOs aborts and rolls back automatically.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: payments-api
+  namespace: payments
+spec:
+  replicas: 6
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: payments-api
+  template:
+    metadata:
+      labels:
+        app: payments-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone   # survive the loss of an availability zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: payments-api
+      containers:
+        - name: api
+          image: ghcr.io/sudhi4devops/payments-api-encryption:1.0.0
+          ports:
+            - containerPort: 8443
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+  strategy:
+    canary:
+      canaryService: payments-api-canary
+      stableService: payments-api-stable
+      trafficRouting:
+        nginx:
+          stableIngress: payments-api
+      analysis:
+        templates:
+          - templateName: payments-slo
+        startingStep: 1
+      steps:
+        - setWeight: 5
+        - pause: {duration: 5m}
+        - setWeight: 25
+        - pause: {duration: 10m}
+        - setWeight: 50
+        - pause: {duration: 10m}
+        - setWeight: 100
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: payments-slo
+  namespace: payments
+spec:
+  metrics:
+    - name: success-rate
+      interval: 1m
+      failureLimit: 1
+      successCondition: result[0] >= 0.995
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring:9090
+          query: |
+            sum(rate(http_requests_total{service="payments-api-canary",status!~"5.."}[2m]))
+            /
+            sum(rate(http_requests_total{service="payments-api-canary"}[2m]))
+    - name: p95-latency
+      interval: 1m
+      failureLimit: 1
+      successCondition: result[0] <= 0.300
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring:9090
+          query: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{service="payments-api-canary"}[2m])))
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-api-stable
+  namespace: payments
+spec:
+  selector:
+    app: payments-api
+  ports:
+    - port: 443
+      targetPort: 8443
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-api-canary
+  namespace: payments
+spec:
+  selector:
+    app: payments-api
+  ports:
+    - port: 443
+      targetPort: 8443
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments-api
+  namespace: payments
+spec:
+  minAvailable: 4
+  selector:
+    matchLabels:
+      app: payments-api

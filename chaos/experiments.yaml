@@ -1,0 +1,95 @@
+# Chaos Mesh experiments for scheduled game days. Each one maps to a failure the DR plan claims to survive.
+---
+# 1. Lose a third of the payment pods at once: PDB + topology spread must keep the service up
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: payments-pod-kill
+  namespace: payments
+spec:
+  action: pod-kill
+  mode: fixed-percent
+  value: "33"
+  selector:
+    namespaces: [payments]
+    labelSelectors:
+      app: payments-api
+---
+# 2. Database becomes slow (200 ms ± 50 ms): timeouts and circuit breakers must stop a cascade
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: payments-db-latency
+  namespace: payments
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces: [payments]
+    labelSelectors:
+      app: payments-api
+  delay:
+    latency: 200ms
+    jitter: 50ms
+  direction: to
+  externalTargets:
+    - payments-ledger.privatelink.database.windows.net
+  duration: 10m
+---
+# 3. Availability-zone outage: partition every pod in zone 1 from the rest of the cluster
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: zone-1-partition
+  namespace: payments
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces: [payments]
+    nodeSelectors:
+      topology.kubernetes.io/zone: qatarcentral-1
+  direction: both
+  target:
+    mode: all
+    selector:
+      namespaces: [payments]
+  duration: 15m
+---
+# 4. Vault unreachable: cached tokens and short TTLs must be handled without data-plane outage
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: vault-unreachable
+  namespace: payments
+spec:
+  action: loss
+  mode: all
+  selector:
+    namespaces: [payments]
+  loss:
+    loss: "100"
+  direction: to
+  externalTargets:
+    - vault.bank.internal
+  duration: 5m
+---
+# Monthly game day: run the pod-kill experiment every first Thursday at 10:00 Doha time
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: monthly-game-day
+  namespace: payments
+spec:
+  schedule: "0 7 1-7 * 4"
+  type: PodChaos
+  historyLimit: 12
+  concurrencyPolicy: Forbid
+  podChaos:
+    action: pod-kill
+    mode: fixed-percent
+    value: "33"
+    selector:
+      namespaces: [payments]
+      labelSelectors:
+        app: payments-api

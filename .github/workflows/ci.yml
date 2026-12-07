@@ -1,0 +1,86 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"   # weekly: the DR drill keeps proving RTO/RPO, not just on code changes
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check . && ruff format --check .
+      - run: pytest
+      - run: shellcheck drill/*.sh
+
+  failover-drill:
+    name: database failover drill (measured RTO / RPO)
+    needs: lint-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PostgreSQL 16 binaries
+        run: |
+          test -x /usr/lib/postgresql/16/bin/initdb || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-16; }
+      - name: Primary + synchronous standby
+        run: ./drill/local-cluster.sh up
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Kill the primary under write load, promote the standby, verify
+        run: |
+          python drill/failover_drill.py --hosts 127.0.0.1:5433,127.0.0.1:5434 \
+            --kill-cmd "sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg-drill/primary -m immediate stop" \
+            --promote-cmd "sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg-drill/replica promote" \
+            --max-rto 30 --max-lost 0 --out reports
+      - name: Publish result
+        if: always()
+        run: test -f reports/drill.md && cat reports/drill.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dr-drill-evidence
+          path: reports/
+          retention-days: 400
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: kubeconform (Argo Rollouts strict; Chaos Mesh CRDs are not in the public catalog)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          CRDS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          ./kubeconform -strict -summary -schema-location default -schema-location "$CRDS" rollouts/
+          ./kubeconform -summary -ignore-missing-schemas -schema-location default chaos/
+      - name: yamllint
+        run: |
+          pip install yamllint
+          yamllint -d '{extends: relaxed, rules: {line-length: {max: 140}}}' rollouts chaos .github
+
+  policy:
+    uses: sudhi4devops/devsecops-policy-as-code/.github/workflows/policy-gate.yml@main
+    with:
+      kubernetes-path: rollouts/payments-rollout.yaml
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - run: terraform fmt -check -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate

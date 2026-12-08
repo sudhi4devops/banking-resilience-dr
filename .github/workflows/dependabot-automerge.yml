@@ -1,0 +1,42 @@
+# Merge Dependabot's minor and patch updates automatically once CI has passed on the pull request.
+# Major version bumps stay open for a human to review (they can contain breaking changes).
+name: dependabot-automerge
+
+on:
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge if the update is minor or patch and every check is green
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          pr=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number')
+          [ -n "$pr" ] || { echo "No open PR for $BRANCH"; exit 0; }
+          body=$(gh pr view "$pr" -R "$REPO" --json commits --jq '[.commits[].messageBody] | join("\n")')
+          if echo "$body" | grep -q 'version-update:semver-major'; then
+            echo "PR #$pr contains a major version update: leaving it for review"
+            exit 0
+          fi
+          failing=$(gh pr checks "$pr" -R "$REPO" --json state --jq '[.[] | select(.state != "SUCCESS" and .state != "SKIPPED" and .state != "NEUTRAL")] | length')
+          if [ "$failing" != "0" ]; then
+            echo "PR #$pr still has $failing check(s) not green: not merging yet"
+            exit 0
+          fi
+          gh pr merge "$pr" -R "$REPO" --squash --delete-branch
+          echo "Merged Dependabot PR #$pr"

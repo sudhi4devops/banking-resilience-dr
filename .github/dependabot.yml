@@ -1,0 +1,40 @@
+# Keeps dependencies, base images, Terraform providers and Actions current.
+# Minor/patch updates are grouped; dependabot-automerge.yml merges them once CI passes.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Qatar
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: pip
+    directories: ["/"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Qatar
+    open-pull-requests-limit: 5
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: terraform
+    directories: ["/terraform"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Qatar
+    open-pull-requests-limit: 5
+    groups:
+      terraform-providers:
+        patterns: ["*"]
+        update-types: [minor, patch]

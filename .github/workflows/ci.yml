@@ -11,8 +11,8 @@ jobs:
   lint-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
@@ -25,14 +25,14 @@ jobs:
     needs: lint-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: PostgreSQL server binaries (whatever version the runner's distro ships)
         run: |
           ls /usr/lib/postgresql/*/bin/initdb 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql; }
           echo "PG_BIN=$(./drill/local-cluster.sh bin)" >> "$GITHUB_ENV"
       - name: Primary + synchronous standby
         run: ./drill/local-cluster.sh up
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
@@ -45,7 +45,7 @@ jobs:
       - name: Publish result
         if: always()
         run: test -f reports/drill.md && cat reports/drill.md >> "$GITHUB_STEP_SUMMARY" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: dr-drill-evidence
@@ -55,7 +55,7 @@ jobs:
   manifests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: kubeconform (Argo Rollouts strict; Chaos Mesh CRDs are not in the public catalog)
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
@@ -78,8 +78,8 @@ jobs:
       run:
         working-directory: terraform
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.9.8
       - run: terraform fmt -check -diff

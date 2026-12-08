@@ -29,7 +29,8 @@ jobs:
           pr=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number')
           [ -n "$pr" ] || { echo "No open PR for $BRANCH"; exit 0; }
           body=$(gh pr view "$pr" -R "$REPO" --json commits --jq '[.commits[].messageBody] | join("\n")')
-          if echo "$body" | grep -q 'version-update:semver-major'; then
+          # GitHub Actions majors are merged when CI is green; other majors wait for a human
+          if [[ "$BRANCH" != dependabot/github_actions/* ]] && echo "$body" | grep -q 'version-update:semver-major'; then
             echo "PR #$pr contains a major version update: leaving it for review"
             exit 0
           fi

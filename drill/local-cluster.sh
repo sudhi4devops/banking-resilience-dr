@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Build a primary + synchronous standby PostgreSQL pair on this machine (no containers needed).
-# Usage: drill/local-cluster.sh up|down    (run as a user that can sudo to postgres)
+# Usage: drill/local-cluster.sh up|down|bin    (run as a user that can sudo to postgres)
 set -euo pipefail
-BIN="${PG_BIN:-/usr/lib/postgresql/16/bin}"
+# Use PG_BIN if given, otherwise the newest PostgreSQL installed on this machine
+BIN="${PG_BIN:-$(find /usr/lib/postgresql -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -1)}"
 BASE="${PG_BASE:-/tmp/pg-drill}"
 PRIMARY_PORT=5433
 REPLICA_PORT=5434
 as_pg() { sudo -u postgres "$@"; }
 
+bin() { echo "$BIN"; }
+
 up() {
+  [[ -x "$BIN/initdb" ]] || { echo "PostgreSQL server binaries not found (set PG_BIN)" >&2; exit 1; }
   down >/dev/null 2>&1 || true
   sudo install -d -o postgres -g postgres "$BASE"
   as_pg "$BIN/initdb" -D "$BASE/primary" -U postgres --auth=trust >/dev/null

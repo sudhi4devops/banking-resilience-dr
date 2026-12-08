@@ -26,9 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: PostgreSQL 16 binaries
+      - name: PostgreSQL server binaries (whatever version the runner's distro ships)
         run: |
-          test -x /usr/lib/postgresql/16/bin/initdb || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-16; }
+          ls /usr/lib/postgresql/*/bin/initdb 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql; }
+          echo "PG_BIN=$(./drill/local-cluster.sh bin)" >> "$GITHUB_ENV"
       - name: Primary + synchronous standby
         run: ./drill/local-cluster.sh up
       - uses: actions/setup-python@v5
@@ -38,8 +39,8 @@ jobs:
       - name: Kill the primary under write load, promote the standby, verify
         run: |
           python drill/failover_drill.py --hosts 127.0.0.1:5433,127.0.0.1:5434 \
-            --kill-cmd "sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg-drill/primary -m immediate stop" \
-            --promote-cmd "sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg-drill/replica promote" \
+            --kill-cmd "sudo -u postgres $PG_BIN/pg_ctl -D /tmp/pg-drill/primary -m immediate stop" \
+            --promote-cmd "sudo -u postgres $PG_BIN/pg_ctl -D /tmp/pg-drill/replica promote" \
             --max-rto 30 --max-lost 0 --out reports
       - name: Publish result
         if: always()

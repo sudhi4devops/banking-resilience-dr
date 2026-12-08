@@ -64,11 +64,12 @@ before re-enabling it after a failover.
 ## Run the drill
 
 ```bash
-./drill/local-cluster.sh up            # primary :5433 + synchronous standby :5434 (PostgreSQL 16)
+./drill/local-cluster.sh up            # primary :5433 + synchronous standby :5434 (newest installed PostgreSQL)
+PG_BIN=$(./drill/local-cluster.sh bin)
 pip install -r requirements.txt
 python drill/failover_drill.py --hosts 127.0.0.1:5433,127.0.0.1:5434 \
-  --kill-cmd "sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg-drill/primary -m immediate stop" \
-  --promote-cmd "sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg-drill/replica promote"
+  --kill-cmd "sudo -u postgres $PG_BIN/pg_ctl -D /tmp/pg-drill/primary -m immediate stop" \
+  --promote-cmd "sudo -u postgres $PG_BIN/pg_ctl -D /tmp/pg-drill/replica promote"
 ./drill/local-cluster.sh down
 ```
 

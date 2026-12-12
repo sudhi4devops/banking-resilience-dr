@@ -31,3 +31,23 @@ def test_report_written(tmp_path):
         tmp_path,
     )
     assert "PASSED" in md and (tmp_path / "drill.json").exists()
+
+
+def test_report_labels_async_run_as_not_enforced(tmp_path):
+    import json
+
+    args = Namespace(max_rto=30, max_lost=0, replication="async", report_only=True)
+    md = report(DrillResult(rto_seconds=3.0, lost_acknowledged_rows=12), args, tmp_path)
+    assert "asynchronous replication" in md
+    assert "FAILED (report only, not enforced)" in md
+    data = json.loads((tmp_path / "drill.json").read_text())
+    assert data["replication"] == "async" and data["enforced"] is False and data["lost_acknowledged_rows"] == 12
+
+
+def test_report_only_exits_zero_even_when_rows_are_lost(monkeypatch):
+    from drill import failover_drill
+
+    monkeypatch.setattr(failover_drill, "drill", lambda args: DrillResult(rto_seconds=3.0, lost_acknowledged_rows=5))
+    base = ["--hosts", "a:1,b:2", "--kill-cmd", "true", "--promote-cmd", "true"]
+    assert failover_drill.main([*base, "--replication", "async", "--report-only"]) == 0
+    assert failover_drill.main(base) == 1

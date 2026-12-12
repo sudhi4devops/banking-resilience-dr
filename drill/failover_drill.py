@@ -12,6 +12,9 @@ way a production client finds the current primary after a failover.
     python drill/failover_drill.py --hosts 127.0.0.1:5433,127.0.0.1:5434 \\
         --kill-cmd "pg_ctl -D /data/primary -m immediate stop" \\
         --promote-cmd "pg_ctl -D /data/replica promote"
+
+Pass --replication async --report-only to run the same drill against an asynchronous standby and
+report how many acknowledged rows were lost without failing the run.
 """
 
 from __future__ import annotations
@@ -164,9 +167,15 @@ def drill(args: argparse.Namespace) -> DrillResult:
 
 def report(result: DrillResult, args: argparse.Namespace, out: Path | None) -> str:
     ok = result.passed(args.max_rto, args.max_lost)
+    replication = getattr(args, "replication", "sync")
+    report_only = getattr(args, "report_only", False)
+    verdict = "PASSED" if ok else "FAILED"
+    if report_only:
+        verdict += " (report only, not enforced)"
+    mode = "synchronous" if replication == "sync" else "asynchronous"
     md = "\n".join(
         [
-            f"## Failover drill: {'PASSED' if ok else 'FAILED'}",
+            f"## Failover drill, {mode} replication: {verdict}",
             "",
             "| Metric | Target | Measured |",
             "|---|---|---|",
@@ -182,7 +191,11 @@ def report(result: DrillResult, args: argparse.Namespace, out: Path | None) -> s
     )
     if out:
         out.mkdir(parents=True, exist_ok=True)
-        (out / "drill.json").write_text(json.dumps({**asdict(result), "passed": ok}, indent=2))
+        (out / "drill.json").write_text(
+            json.dumps(
+                {**asdict(result), "replication": replication, "passed": ok, "enforced": not report_only}, indent=2
+            )
+        )
         (out / "drill.md").write_text(md + "\n")
     return md
 
@@ -202,10 +215,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-rto", type=float, default=30)
     ap.add_argument("--max-lost", type=int, default=0)
     ap.add_argument("--out", type=Path)
+    ap.add_argument(
+        "--replication",
+        choices=["sync", "async"],
+        default="sync",
+        help="replication mode of the cluster under test (labels the report)",
+    )
+    ap.add_argument(
+        "--report-only",
+        action="store_true",
+        help="always exit 0; use for the async comparison run, where data loss is expected",
+    )
     args = ap.parse_args(argv)
 
     result = drill(args)
     print(report(result, args, args.out))
+    if args.report_only:
+        return 0
     return 0 if result.passed(args.max_rto, args.max_lost) else 1
 
 
